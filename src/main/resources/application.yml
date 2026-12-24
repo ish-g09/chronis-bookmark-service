@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: chronis-bookmark-service
+  datasource:
+    url: ${CHRONIS_DB_URL:jdbc:postgresql://localhost:5432/chronis}
+    username: ${CHRONIS_DB_USER:chronis}
+    password: ${CHRONIS_DB_PASSWORD:chronis}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+chronis:
+  storage:
+    base-dir: ${CHRONIS_STORAGE_DIR:./data/blobs}
+  upload:
+    max-payload-bytes: ${CHRONIS_MAX_PAYLOAD_BYTES:10485760}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    com.chronis.bookmark: INFO
