@@ -520,6 +520,61 @@ class ChronisBookmarkIntegrationTests {
         assertThat(json.readTree(reopenResp.body()).get("bytesReceived").asLong()).isZero();
     }
 
+    @Test
+    void selectiveShareLinksRevokeCleanlyAndTwinContextExcludesPrivateMemories() throws Exception {
+        TestOwner owner = registerOwner("twin-" + UUID.randomUUID() + "@chronis.dev", "Neha");
+        TestPendant pendant = registerPendant(owner.apiToken(), "CHR-TWIN-" + UUID.randomUUID(), "1.4.0");
+
+        String privateId = uploadCompleteBookmark(pendant, "Personal journal note", "Keep strictly private");
+        String sharedId = uploadCompleteBookmark(pendant, "Team sprint commitment", "Approved for digital twin");
+
+        // Opt only the second bookmark into SHARED visibility
+        assertThat(patchAuthorizedJson(
+                "/api/v1/bookmarks/" + sharedId + "/visibility",
+                owner.apiToken(),
+                "{\"visibility\":\"SHARED\"}").statusCode()).isEqualTo(200);
+
+        // Digital twin context must contain ONLY the SHARED memory
+        HttpResponse<String> twinResp = getAuthorized("/api/v1/twin/context", owner.apiToken());
+        assertThat(twinResp.statusCode()).isEqualTo(200);
+        JsonNode twinItems = json.readTree(twinResp.body());
+        assertThat(twinItems.size()).isEqualTo(1);
+        assertThat(twinItems.get(0).get("id").asText()).isEqualTo(sharedId);
+        assertThat(twinResp.body()).doesNotContain(privateId);
+        assertThat(twinResp.body()).doesNotContain("Personal journal note");
+
+        // Owner creates a scoped share token for a single bookmark, recipient reads it, then owner revokes it
+        HttpResponse<String> createShareResp = postAuthorizedJson(
+                "/api/v1/bookmarks/" + sharedId + "/shares",
+                owner.apiToken(),
+                "{\"ttlMinutes\":30}");
+        assertThat(createShareResp.statusCode()).isEqualTo(201);
+        JsonNode shareJson = json.readTree(createShareResp.body());
+        String shareId = shareJson.get("shareId").asText();
+        String shareToken = shareJson.get("shareToken").asText();
+
+        HttpRequest publicRead = HttpRequest.newBuilder()
+                .uri(uri("/api/v1/shared/" + shareToken))
+                .GET()
+                .build();
+        HttpResponse<String> readBeforeRevoke = http.send(publicRead, HttpResponse.BodyHandlers.ofString());
+        assertThat(readBeforeRevoke.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(readBeforeRevoke.body()).get("title").asText())
+                .isEqualTo("Team sprint commitment");
+
+        HttpRequest deleteShare = HttpRequest.newBuilder()
+                .uri(uri("/api/v1/shares/" + shareId))
+                .header("Authorization", "Bearer " + owner.apiToken())
+                .DELETE()
+                .build();
+        assertThat(http.send(deleteShare, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(204);
+
+        HttpResponse<String> readAfterRevoke = http.send(publicRead, HttpResponse.BodyHandlers.ofString());
+        assertThat(readAfterRevoke.statusCode()).isEqualTo(410);
+        assertThat(json.readTree(readAfterRevoke.body()).get("errorCode").asText())
+                .isEqualTo("SHARE_REVOKED_OR_EXPIRED");
+    }
+
     // --- Test helpers ---
 
     private record TestOwner(UUID userId, String apiToken) {}
