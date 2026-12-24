@@ -12,10 +12,12 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnProperty(name = "chronis.storage.provider", havingValue = "local", matchIfMissing = true)
 public class LocalFilesystemBlobStorage implements BlobStorage {
 
     private final Path baseDir;

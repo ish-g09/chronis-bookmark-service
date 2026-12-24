@@ -16,6 +16,20 @@ services:
       timeout: 3s
       retries: 10
 
+  minio:
+    image: minio/minio:latest
+    container_name: chronis-minio
+    profiles: ["s3"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin_dev_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - chronis_minio:/data
+
   chronis-api:
     build: .
     container_name: chronis-bookmark-service
@@ -26,7 +40,12 @@ services:
       CHRONIS_DB_URL: jdbc:postgresql://postgres:5432/chronis
       CHRONIS_DB_USER: chronis
       CHRONIS_DB_PASSWORD: chronis_dev_password
+      CHRONIS_STORAGE_PROVIDER: ${CHRONIS_STORAGE_PROVIDER:-local}
       CHRONIS_STORAGE_DIR: /app/data/blobs
+      CHRONIS_S3_ENDPOINT: ${CHRONIS_S3_ENDPOINT:-http://minio:9000}
+      CHRONIS_S3_BUCKET: ${CHRONIS_S3_BUCKET:-chronis-bookmarks}
+      CHRONIS_S3_ACCESS_KEY: ${CHRONIS_S3_ACCESS_KEY:-minioadmin}
+      CHRONIS_S3_SECRET_KEY: ${CHRONIS_S3_SECRET_KEY:-minioadmin_dev_password}
     ports:
       - "8080:8080"
     volumes:
@@ -35,3 +54,4 @@ services:
 volumes:
   chronis_pgdata:
   chronis_blobs:
+  chronis_minio:

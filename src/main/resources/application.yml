@@ -20,6 +20,12 @@ chronis:
   storage:
     provider: ${CHRONIS_STORAGE_PROVIDER:local}
     base-dir: ${CHRONIS_STORAGE_DIR:./data/blobs}
+    s3:
+      endpoint: ${CHRONIS_S3_ENDPOINT:http://localhost:9000}
+      region: ${CHRONIS_S3_REGION:us-east-1}
+      bucket: ${CHRONIS_S3_BUCKET:chronis-bookmarks}
+      access-key: ${CHRONIS_S3_ACCESS_KEY:minioadmin}
+      secret-key: ${CHRONIS_S3_SECRET_KEY:minioadmin}
   upload:
     max-payload-bytes: ${CHRONIS_MAX_PAYLOAD_BYTES:10485760}
     stale-ttl-hours: ${CHRONIS_STALE_TTL_HOURS:24}
