@@ -1,7 +1,11 @@
 package com.chronis.bookmark.repository;
 
 import com.chronis.bookmark.domain.UploadSessionEntity;
+import com.chronis.bookmark.domain.UploadStatus;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -18,4 +22,8 @@ public interface UploadSessionRepository extends JpaRepository<UploadSessionEnti
     Optional<UploadSessionEntity> findByIdAndDeviceIdForUpdate(
             @Param("id") UUID id,
             @Param("deviceId") UUID deviceId);
+
+    List<UploadSessionEntity> findAllByStatusInAndUpdatedAtBefore(
+            Collection<UploadStatus> statuses,
+            Instant cutoff);
 }

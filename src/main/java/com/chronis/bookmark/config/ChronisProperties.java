@@ -14,10 +14,13 @@ public record ChronisProperties(Storage storage, Upload upload) {
         }
     }
 
-    public record Upload(long maxPayloadBytes) {
+    public record Upload(long maxPayloadBytes, int staleTtlHours) {
         public Upload {
             if (maxPayloadBytes <= 0) {
                 maxPayloadBytes = 10 * 1024 * 1024L;
+            }
+            if (staleTtlHours <= 0) {
+                staleTtlHours = 24;
             }
         }
     }

@@ -18,9 +18,12 @@ spring:
 
 chronis:
   storage:
+    provider: ${CHRONIS_STORAGE_PROVIDER:local}
     base-dir: ${CHRONIS_STORAGE_DIR:./data/blobs}
   upload:
     max-payload-bytes: ${CHRONIS_MAX_PAYLOAD_BYTES:10485760}
+    stale-ttl-hours: ${CHRONIS_STALE_TTL_HOURS:24}
+    cleanup-interval-ms: ${CHRONIS_CLEANUP_INTERVAL_MS:3600000}
 
 management:
   endpoints:

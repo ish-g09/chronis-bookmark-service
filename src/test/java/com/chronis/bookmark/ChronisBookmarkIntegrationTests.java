@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.chronis.bookmark.repository.BookmarkRepository;
 import com.chronis.bookmark.security.TokenHasher;
+import com.chronis.bookmark.service.StaleUploadCleanupService;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Socket;
@@ -48,6 +49,9 @@ class ChronisBookmarkIntegrationTests {
 
     @Autowired
     private BookmarkRepository bookmarkRepository;
+
+    @Autowired
+    private StaleUploadCleanupService staleUploadCleanupService;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -474,6 +478,46 @@ class ChronisBookmarkIntegrationTests {
         assertThat(http.send(goodChunkReq, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
         assertThat(postDeviceJson("/api/v1/uploads/" + uploadId + "/finalize", pendant, "").statusCode())
                 .isEqualTo(201);
+    }
+
+    @Test
+    void staleUploadReaperCleansAbandonedPartialBlobsWithoutTouchingCompletedBookmarks() throws Exception {
+        TestOwner owner = registerOwner("reaper-" + UUID.randomUUID() + "@chronis.dev", "Sana");
+        TestPendant pendant = registerPendant(owner.apiToken(), "CHR-REAP-" + UUID.randomUUID(), "1.4.0");
+
+        // 1. Completed bookmark that must stay intact
+        String completedBookmarkId = uploadCompleteBookmark(pendant, "Keep this recording", "Completed upload");
+
+        // 2. Abandoned half-uploaded session
+        byte[] abandonedAudio = buildTestRecording(1000);
+        String initBody = """
+                {
+                  "clientEventId": "%s",
+                  "title": "Abandoned upload",
+                  "expectedBytes": %d,
+                  "expectedSha256": "%s",
+                  "durationMs": 5000,
+                  "capturedAt": "2026-12-25T03:10:00Z"
+                }
+                """.formatted(UUID.randomUUID(), abandonedAudio.length, TokenHasher.sha256Hex(abandonedAudio));
+        HttpResponse<String> initResp = postDeviceJson("/api/v1/uploads/init", pendant, initBody);
+        String abandonedUploadId = json.readTree(initResp.body()).get("uploadId").asText();
+        assertThat(putChunk(abandonedUploadId, pendant, 0L, Arrays.copyOf(abandonedAudio, 400)).statusCode())
+                .isEqualTo(200);
+
+        // 3. Run reaper with future cutoff to expire in-progress sessions
+        int cleaned = staleUploadCleanupService.expireAbandonedSessions(Instant.now().plusSeconds(60));
+        assertThat(cleaned).isGreaterThanOrEqualTo(1);
+
+        // 4. Completed bookmark audio is still readable; re-init on expired upload restarts cleanly from 0
+        HttpResponse<byte[]> completedAudio = getAuthorizedBytes(
+                "/api/v1/bookmarks/" + completedBookmarkId + "/audio", owner.apiToken());
+        assertThat(completedAudio.statusCode()).isEqualTo(200);
+        assertThat(completedAudio.body()).hasSize(768);
+
+        HttpResponse<String> reopenResp = postDeviceJson("/api/v1/uploads/init", pendant, initBody);
+        assertThat(reopenResp.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(reopenResp.body()).get("bytesReceived").asLong()).isZero();
     }
 
     // --- Test helpers ---

@@ -178,6 +178,9 @@ public class UploadService {
                     .findByDeviceIdAndClientEventId(device.getId(), existing.getClientEventId())
                     .map(BookmarkEntity::getId)
                     .orElse(null);
+        } else if (existing.getStatus() == UploadStatus.FAILED) {
+            existing.reopenAfterFailure(clock.instant());
+            uploadSessionRepository.save(existing);
         }
 
         auditService.record(

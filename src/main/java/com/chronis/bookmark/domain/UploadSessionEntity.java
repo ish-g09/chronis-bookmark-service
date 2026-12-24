@@ -122,7 +122,16 @@ public class UploadSessionEntity {
 
     public void markFailed(Instant now) {
         this.status = UploadStatus.FAILED;
+        this.bytesReceived = 0L;
         this.updatedAt = now;
+    }
+
+    public void reopenAfterFailure(Instant now) {
+        if (this.status == UploadStatus.FAILED) {
+            this.status = UploadStatus.INITIATED;
+            this.bytesReceived = 0L;
+            this.updatedAt = now;
+        }
     }
 
     public UUID getId() {
