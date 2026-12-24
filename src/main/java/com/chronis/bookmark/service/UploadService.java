@@ -11,6 +11,7 @@ import com.chronis.bookmark.domain.UploadStatus;
 import com.chronis.bookmark.exception.ApiException;
 import com.chronis.bookmark.repository.BookmarkRepository;
 import com.chronis.bookmark.repository.UploadSessionRepository;
+import com.chronis.bookmark.security.TokenHasher;
 import com.chronis.bookmark.storage.BlobStorage;
 import java.time.Clock;
 import java.time.Instant;
@@ -207,6 +208,7 @@ public class UploadService {
             UUID uploadId,
             long offset,
             byte[] chunkBytes,
+            String expectedChunkSha256,
             String traceId) {
         if (chunkBytes == null || chunkBytes.length == 0) {
             throw new ApiException(
@@ -219,6 +221,25 @@ public class UploadService {
                     HttpStatus.BAD_REQUEST,
                     "INVALID_CHUNK_OFFSET",
                     "Chunk offset must be non-negative");
+        }
+        if (expectedChunkSha256 != null && !expectedChunkSha256.isBlank()) {
+            String trimmedSha = expectedChunkSha256.trim();
+            String actualChunkSha = TokenHasher.sha256Hex(chunkBytes);
+            if (!actualChunkSha.equalsIgnoreCase(trimmedSha)) {
+                auditService.record(
+                        traceId,
+                        device.getId(),
+                        device.getOwnerId(),
+                        null,
+                        "CHUNK_CHECKSUM_MISMATCH",
+                        "REJECTED",
+                        "offset=" + offset + ", expected=" + trimmedSha + ", actual=" + actualChunkSha);
+                throw new ApiException(
+                        UNPROCESSABLE_ENTITY,
+                        "CHUNK_CHECKSUM_MISMATCH",
+                        "Chunk payload did not match X-Chunk-Sha256 digest",
+                        Map.of("expectedChunkSha256", trimmedSha, "actualChunkSha256", actualChunkSha));
+            }
         }
 
         UploadSessionEntity session = uploadSessionRepository

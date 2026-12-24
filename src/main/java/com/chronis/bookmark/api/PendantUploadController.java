@@ -8,7 +8,10 @@ import com.chronis.bookmark.security.AuthService;
 import com.chronis.bookmark.service.UploadService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.io.IOException;
+import java.util.Map;
 import java.util.UUID;
+import com.chronis.bookmark.exception.ApiException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +23,7 @@ public class PendantUploadController {
     public static final String HDR_DEVICE_ID = "X-Device-Id";
     public static final String HDR_DEVICE_TOKEN = "X-Device-Token";
     public static final String HDR_UPLOAD_OFFSET = "X-Upload-Offset";
+    public static final String HDR_CHUNK_SHA256 = "X-Chunk-Sha256";
 
     private final UploadService uploadService;
     private final AuthService authService;
@@ -47,12 +51,33 @@ public class PendantUploadController {
             @RequestHeader(value = HDR_DEVICE_ID, required = false) String rawDeviceId,
             @RequestHeader(value = HDR_DEVICE_TOKEN, required = false) String rawDeviceToken,
             @RequestHeader(value = HDR_UPLOAD_OFFSET, defaultValue = "0") long byteOffset,
+            @RequestHeader(value = HDR_CHUNK_SHA256, required = false) String chunkSha256,
             @PathVariable UUID uploadId,
-            @RequestBody(required = false) byte[] audioSlice,
             HttpServletRequest req) {
         String trace = TraceIdFilter.resolve(req);
         DeviceEntity pendant = authService.authenticateDevice(rawDeviceId, rawDeviceToken, trace);
-        return uploadService.uploadChunk(pendant, uploadId, byteOffset, audioSlice, trace);
+        byte[] audioSlice = readCompleteChunkBody(req);
+        return uploadService.uploadChunk(pendant, uploadId, byteOffset, audioSlice, chunkSha256, trace);
+    }
+
+    private byte[] readCompleteChunkBody(HttpServletRequest req) {
+        long declaredLength = req.getContentLengthLong();
+        try {
+            byte[] body = req.getInputStream().readAllBytes();
+            if (declaredLength > 0 && body.length != declaredLength) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "TRUNCATED_CHUNK_STREAM",
+                        "Chunk stream ended before declared Content-Length was received",
+                        Map.of("declaredBytes", declaredLength, "receivedBytes", body.length));
+            }
+            return body;
+        } catch (IOException ex) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "TRUNCATED_CHUNK_STREAM",
+                    "Client connection dropped while streaming chunk payload");
+        }
     }
 
     @PostMapping("/{uploadId}/finalize")

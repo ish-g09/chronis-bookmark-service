@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.chronis.bookmark.repository.BookmarkRepository;
 import com.chronis.bookmark.security.TokenHasher;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -400,6 +402,78 @@ class ChronisBookmarkIntegrationTests {
             assertThat(item.get("pseudonymizedDeviceId").asText()).startsWith("syn-pendant-");
             assertThat(item.get("durationMs").asInt()).isPositive();
         }
+    }
+
+    @Test
+    void midStreamSocketDropAndBadChunkChecksumDoNotAdvanceOffset() throws Exception {
+        TestOwner owner = registerOwner("tcpdrop-" + UUID.randomUUID() + "@chronis.dev", "Rohan");
+        TestPendant pendant = registerPendant(owner.apiToken(), "CHR-TCP-" + UUID.randomUUID(), "1.4.0");
+
+        byte[] payload = buildTestRecording(800);
+        String expectedSha = TokenHasher.sha256Hex(payload);
+        UUID eventId = UUID.randomUUID();
+        String initBody = """
+                {
+                  "clientEventId": "%s",
+                  "title": "TCP reset mid-chunk test",
+                  "expectedBytes": %d,
+                  "expectedSha256": "%s",
+                  "durationMs": 4200,
+                  "capturedAt": "2026-12-25T03:00:00Z"
+                }
+                """.formatted(eventId, payload.length, expectedSha);
+
+        HttpResponse<String> initResp = postDeviceJson("/api/v1/uploads/init", pendant, initBody);
+        String uploadId = json.readTree(initResp.body()).get("uploadId").asText();
+
+        // 1. Open raw TCP socket, declare Content-Length: 800, write only 220 bytes, then drop socket
+        try (Socket rawSocket = new Socket("localhost", port)) {
+            OutputStream out = rawSocket.getOutputStream();
+            String rawHeaders = "PUT /api/v1/uploads/" + uploadId + "/chunks HTTP/1.1\r\n"
+                    + "Host: localhost:" + port + "\r\n"
+                    + "X-Device-Id: " + pendant.deviceId() + "\r\n"
+                    + "X-Device-Token: " + pendant.deviceToken() + "\r\n"
+                    + "X-Upload-Offset: 0\r\n"
+                    + "Content-Type: application/octet-stream\r\n"
+                    + "Content-Length: 800\r\n\r\n";
+            out.write(rawHeaders.getBytes(StandardCharsets.US_ASCII));
+            out.write(payload, 0, 220);
+            out.flush();
+        }
+        Thread.sleep(150);
+
+        // 2. Also send a full-length chunk with a mismatched X-Chunk-Sha256
+        HttpRequest badChunkReq = HttpRequest.newBuilder()
+                .uri(uri("/api/v1/uploads/" + uploadId + "/chunks"))
+                .header("Content-Type", "application/octet-stream")
+                .header("X-Device-Id", pendant.deviceId().toString())
+                .header("X-Device-Token", pendant.deviceToken())
+                .header("X-Upload-Offset", "0")
+                .header("X-Chunk-Sha256", "0".repeat(64))
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(payload))
+                .build();
+        HttpResponse<String> badChunkResp = http.send(badChunkReq, HttpResponse.BodyHandlers.ofString());
+        assertThat(badChunkResp.statusCode()).isEqualTo(422);
+        assertThat(json.readTree(badChunkResp.body()).get("errorCode").asText())
+                .isEqualTo("CHUNK_CHECKSUM_MISMATCH");
+
+        // 3. Verify bytesReceived is still 0 (no partial/corrupted bytes persisted)
+        HttpResponse<String> statusResp = postDeviceJson("/api/v1/uploads/init", pendant, initBody);
+        assertThat(json.readTree(statusResp.body()).get("bytesReceived").asLong()).isZero();
+
+        // 4. Send valid chunk with matching X-Chunk-Sha256 and finalize
+        HttpRequest goodChunkReq = HttpRequest.newBuilder()
+                .uri(uri("/api/v1/uploads/" + uploadId + "/chunks"))
+                .header("Content-Type", "application/octet-stream")
+                .header("X-Device-Id", pendant.deviceId().toString())
+                .header("X-Device-Token", pendant.deviceToken())
+                .header("X-Upload-Offset", "0")
+                .header("X-Chunk-Sha256", expectedSha)
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(payload))
+                .build();
+        assertThat(http.send(goodChunkReq, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        assertThat(postDeviceJson("/api/v1/uploads/" + uploadId + "/finalize", pendant, "").statusCode())
+                .isEqualTo(201);
     }
 
     // --- Test helpers ---
