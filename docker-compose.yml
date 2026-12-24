@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chronis-postgres
+    environment:
+      POSTGRES_DB: chronis
+      POSTGRES_USER: chronis
+      POSTGRES_PASSWORD: chronis_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - chronis_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chronis -d chronis"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  chronis-api:
+    build: .
+    container_name: chronis-bookmark-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CHRONIS_DB_URL: jdbc:postgresql://postgres:5432/chronis
+      CHRONIS_DB_USER: chronis
+      CHRONIS_DB_PASSWORD: chronis_dev_password
+      CHRONIS_STORAGE_DIR: /app/data/blobs
+    ports:
+      - "8080:8080"
+    volumes:
+      - chronis_blobs:/app/data/blobs
+
+volumes:
+  chronis_pgdata:
+  chronis_blobs:
